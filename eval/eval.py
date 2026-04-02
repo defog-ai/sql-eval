@@ -548,6 +548,94 @@ def query_tsql_db(
         raise e
 
 
+def query_tsql_temp_db(
+    query: str,
+    db_name: str,
+    db_creds: dict = None,
+    table_metadata_string: str = "",
+    timeout: float = 10.0,
+    decimal_points: int = None,
+) -> pd.DataFrame:
+    """
+    Creates a temporary db on SQL Server from the table metadata string, runs query
+    on the temporary db, and returns results as a dataframe.
+    After the query is run, the temporary db is dropped.
+    timeout: time in seconds to wait for query to finish before timing out
+    """
+    import pyodbc
+
+    create_table_ddl = clean_metadata_string(table_metadata_string)
+    if db_creds is None:
+        db_creds = db_creds_all["tsql"]
+    try:
+        # connect to master to create the temporary database
+        with pyodbc.connect(
+            f"DRIVER={db_creds['driver']};SERVER={db_creds['server']};DATABASE=master;UID={db_creds['user']};PWD={db_creds['password']}"
+        ) as conn:
+            conn.autocommit = True
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = '{db_name}') CREATE DATABASE [{db_name}]"
+                )
+
+        # connect to the new database and create tables, then run query
+        with pyodbc.connect(
+            f"DRIVER={db_creds['driver']};SERVER={db_creds['server']};DATABASE={db_name};UID={db_creds['user']};PWD={db_creds['password']}"
+        ) as conn:
+            conn.autocommit = True
+            with conn.cursor() as cursor:
+                # execute DDL statements one by one (split on semicolons)
+                for stmt in create_table_ddl.split(";"):
+                    stmt = stmt.strip()
+                    if stmt:
+                        cursor.execute(stmt)
+
+            with conn.cursor() as cursor:
+                results_df = func_timeout(
+                    timeout,
+                    lambda: _execute_tsql_query(cursor, query),
+                )
+
+                # round floats to decimal_points
+                if decimal_points:
+                    results_df = results_df.round(decimal_points)
+
+        # drop the temporary database
+        with pyodbc.connect(
+            f"DRIVER={db_creds['driver']};SERVER={db_creds['server']};DATABASE=master;UID={db_creds['user']};PWD={db_creds['password']}"
+        ) as conn:
+            conn.autocommit = True
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"IF EXISTS (SELECT name FROM sys.databases WHERE name = '{db_name}') DROP DATABASE [{db_name}]"
+                )
+
+        return results_df
+    except Exception as e:
+        # attempt cleanup on failure
+        try:
+            with pyodbc.connect(
+                f"DRIVER={db_creds['driver']};SERVER={db_creds['server']};DATABASE=master;UID={db_creds['user']};PWD={db_creds['password']}"
+            ) as conn:
+                conn.autocommit = True
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        f"IF EXISTS (SELECT name FROM sys.databases WHERE name = '{db_name}') DROP DATABASE [{db_name}]"
+                    )
+        except Exception:
+            pass
+        raise e
+
+
+def _execute_tsql_query(cursor, query: str) -> pd.DataFrame:
+    """Helper to execute a T-SQL query and return a DataFrame."""
+    cursor.execute(query)
+    results = cursor.fetchall()
+    results = [list(row) for row in results]
+    colnames = [desc[0] for desc in cursor.description]
+    return pd.DataFrame(results, columns=colnames)
+
+
 def compare_df(
     df_gold: pd.DataFrame,
     df_gen: pd.DataFrame,
@@ -718,9 +806,18 @@ def compare_query_results(
                 timeout,
                 decimal_points=decimal_points,
             )
+        elif db_type == "tsql":
+            results_gen = query_tsql_temp_db(
+                query_gen,
+                db_name,
+                db_creds,
+                table_metadata_string,
+                timeout,
+                decimal_points=decimal_points,
+            )
         else:
             raise ValueError(
-                f"Invalid db_type: {db_type}. Only postgres is supported for temporary databases."
+                f"Invalid db_type: {db_type}. Only postgres and tsql are supported for temporary databases."
             )
 
     correct = False
@@ -773,9 +870,18 @@ def compare_query_results(
                     timeout,
                     decimal_points=decimal_points,
                 )
+            elif db_type == "tsql":
+                results_gold = query_tsql_temp_db(
+                    q,
+                    db_name,
+                    db_creds,
+                    table_metadata_string,
+                    timeout,
+                    decimal_points=decimal_points,
+                )
             else:
                 raise ValueError(
-                    f"Invalid db_type: {db_type}. Only postgres is supported for temporary databases."
+                    f"Invalid db_type: {db_type}. Only postgres and tsql are supported for temporary databases."
                 )
 
         if compare_df(

@@ -6,6 +6,7 @@ from eval.eval import (
     compare_df,
     query_postgres_db,
     query_snowflake_db,
+    query_tsql_db,
     subset_df,
 )
 import pandas as pd
@@ -262,6 +263,47 @@ def test_query_snowflake_db(mock_connect):
         ]
     )
     assert_frame_equal(results_df, expected_df)
+
+
+def test_query_tsql_db():
+    # Create a mock pyodbc module in case it's not installed
+    mock_pyodbc = mock.MagicMock()
+    with mock.patch.dict("sys.modules", {"pyodbc": mock_pyodbc}):
+        # Re-import to pick up the mocked module
+        from eval.eval import query_tsql_db as _query_tsql_db
+
+        db_name = "test_db"
+        db_creds = {
+            "server": "localhost",
+            "user": "test_user",
+            "password": "test_password",
+            "driver": "{ODBC Driver 17 for SQL Server}",
+        }
+        query = "SELECT * FROM table_name;"
+
+        expected_df = pd.DataFrame({"A": [1, 2, 3], "B": [4, 5, 6]})
+
+        mock_cursor = mock.Mock()
+        mock_cursor.execute.return_value = None
+        mock_cursor.fetchall.return_value = [[1, 4], [2, 5], [3, 6]]
+        mock_cursor.description = [("A",), ("B",)]
+
+        # pyodbc uses context managers for both connect and cursor
+        mock_connection = mock.Mock()
+        mock_connection.__enter__ = mock.Mock(return_value=mock_connection)
+        mock_connection.__exit__ = mock.Mock(return_value=False)
+
+        mock_cursor_ctx = mock.Mock()
+        mock_cursor_ctx.__enter__ = mock.Mock(return_value=mock_cursor)
+        mock_cursor_ctx.__exit__ = mock.Mock(return_value=False)
+
+        mock_connection.cursor.return_value = mock_cursor_ctx
+        mock_pyodbc.connect.return_value = mock_connection
+
+        results_df = _query_tsql_db(query, db_name, db_creds)
+        assert mock_pyodbc.connect.call_count == 1
+        mock_cursor.execute.assert_called_once_with(query)
+        assert_frame_equal(results_df, expected_df)
 
 
 def test_compare_df(test_dataframes):

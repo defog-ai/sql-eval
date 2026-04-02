@@ -27,10 +27,10 @@ db_creds_all = {
         + f"/defog-data/sqlite_dbs/",  # Path to folder containing sqlite dbs
     },
     "tsql": {
-        "server": os.getenv("TSQL_SERVER"),
-        "user": "test_user",
-        "password": "password",
-        "driver": "{ODBC Driver 17 for SQL Server}",
+        "server": os.getenv("TSQL_SERVER", "localhost"),
+        "user": os.getenv("TSQL_USER", "test_user"),
+        "password": os.getenv("TSQL_PASSWORD", "password"),
+        "driver": os.getenv("TSQL_DRIVER", "{ODBC Driver 17 for SQL Server}"),
     },
 }
 
