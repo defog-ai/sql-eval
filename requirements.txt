@@ -4,6 +4,7 @@ numpy
 pandas
 defog
 psycopg2-binary
+pyodbc
 pytest
 pyyaml
 sqlalchemy

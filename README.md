@@ -96,6 +96,68 @@ python translate_ddl_dialect.py
 
 During evaluation, you'll have to set the right `--db_type` flag and use the corresponding `_{dialect}` question files in `/data`.
 
+### MS SQL Server Setup
+
+To run evaluations against MS SQL Server (T-SQL), you need to have a running SQL Server instance and the ODBC Driver for SQL Server installed.
+
+#### Install ODBC Driver
+
+On **macOS** (using Homebrew):
+```bash
+brew tap microsoft/mssql-release https://github.com/Microsoft/homebrew-mssql-release
+brew update
+HOMEBREW_ACCEPT_EULA=Y brew install msodbcsql17
+```
+
+On **Ubuntu/Debian**:
+```bash
+curl https://packages.microsoft.com/keys/microsoft.asc | sudo apt-key add -
+curl https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list
+sudo apt-get update
+sudo ACCEPT_EULA=Y apt-get install -y msodbcsql17
+```
+
+On **Windows**, download and install the [ODBC Driver 17 for SQL Server](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server) from Microsoft.
+
+#### Start SQL Server Instance (Docker)
+
+```bash
+docker create --name mssql-sql-eval \
+  -e "ACCEPT_EULA=Y" \
+  -e "MSSQL_SA_PASSWORD=YourStrong@Passw0rd" \
+  -p 1433:1433 \
+  mcr.microsoft.com/mssql/server:2022-latest
+
+docker start mssql-sql-eval
+```
+
+#### Configure Credentials
+
+Set the following environment variables before running the evaluation:
+
+```bash
+export TSQL_SERVER="localhost"
+export TSQL_USER="test_user"
+export TSQL_PASSWORD="password"
+export TSQL_DRIVER="{ODBC Driver 17 for SQL Server}"
+```
+
+The default credentials are defined in `utils/creds.py` under the `tsql` key. You can also modify them directly if needed.
+
+#### Running Evaluations with MS SQL Server
+
+```bash
+python main.py \
+  -db tsql \
+  -q "data/questions_gen_tsql.csv" "data/instruct_basic_tsql.csv" "data/instruct_advanced_tsql.csv" \
+  -o results/openai_tsql_classic.csv results/openai_tsql_basic.csv results/openai_tsql_advanced.csv \
+  -g oa \
+  -f prompts/prompt_openai.json \
+  -m gpt-4o \
+  -p 5 \
+  -c 0
+```
+
 ### Using Private Data (Optional)
 
 If you have a private dataset that you do not want to make publicly available but would still like to repurpose the code here for evaluations, you can do so by following the steps below.
@@ -465,7 +527,7 @@ You can use the following flags in the command line to change the configurations
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | -q, --questions_file   | CSV file that contains the test questions and true queries. If this is not set, it will default to the relevant `questions_gen_<db_type>.csv` file. It may be helpful to always end your questions*file name with `*<db_type>.csv` to ensure compatibility between the queries and selected db_type. |
 | -n, --num_questions    | Use this to limit the total number of questions you want to test.                                                                                                                                                                                                                                    |
-| -db, --db_type         | Database type to run your queries on. Currently supported types are `postgres` and `snowflake`.                                                                                                                                                                                                      |
+| -db, --db_type         | Database type to run your queries on. Currently supported types are `postgres`, `snowflake`, `bigquery`, `mysql`, `sqlite`, and `tsql` (MS SQL Server).                                                                                                                                              |
 | -d, --use_private_data | Use this to read from your own private data library.                                                                                                                                                                                                                                                 |
 | -dp, --decimal_points  | Use this to specify the number of decimal points a result should be rounded to. This is `None` by default                                                                                                                                                                                            |
 
