@@ -3,6 +3,7 @@
 import itertools
 import re
 from func_timeout import func_timeout
+import numpy as np
 import pandas as pd
 from pandas.testing import assert_frame_equal, assert_series_equal
 from sqlalchemy import create_engine, text
@@ -548,6 +549,17 @@ def query_tsql_db(
         raise e
 
 
+def _same_values(left: pd.DataFrame, right: pd.DataFrame) -> bool:
+    """Compare result cells by position without broadcasting or a NULL sentinel."""
+    if left.shape != right.shape:
+        return False
+    a, b = left.to_numpy(), right.to_numpy()
+    missing = pd.isna(a)
+    return np.array_equal(missing, pd.isna(b)) and np.array_equal(
+        a[~missing], b[~missing]
+    )
+
+
 def compare_df(
     df_gold: pd.DataFrame,
     df_gen: pd.DataFrame,
@@ -560,33 +572,15 @@ def compare_df(
     Compares two dataframes and returns True if they are the same, else False.
     query_gold and query_gen are the original queries that generated the respective dataframes.
     """
-    # drop duplicates to ensure equivalence
-    try:
-        is_equal = df_gold.values == df_gen.values
-        if is_equal.all():
-            return True
-    except:
-        try:
-            is_equal = df_gold.values == df_gen.values
-            if is_equal:
-                return True
-        except:
-            pass
+    if df_gold.shape[1] != df_gen.shape[1]:
+        return False
+    if _same_values(df_gold, df_gen):
+        return True
 
     df_gold = normalize_table(df_gold, query_category, question, query_gold)
     df_gen = normalize_table(df_gen, query_category, question, query_gen)
 
-    # perform same checks again for normalized tables
-    if df_gold.shape != df_gen.shape:
-        return False
-    # fill NaNs with -99999 to handle NaNs in the dataframes for comparison
-    df_gen.fillna(-99999, inplace=True)
-    df_gold.fillna(-99999, inplace=True)
-    is_equal = df_gold.values == df_gen.values
-    try:
-        return is_equal.all()
-    except:
-        return is_equal
+    return _same_values(df_gold, df_gen)
 
 
 def subset_df(
@@ -604,11 +598,12 @@ def subset_df(
     if df_sub.empty:
         return False  # handle cases for empty dataframes
 
-    # make a copy of df_super so we don't modify the original while keeping track of matches
-    df_super_temp = df_super.copy(deep=True)
+    # Use the same unique labels for matching and for the final projection.
+    # Dropping a matched column rebinds df_super_temp, leaving df_super intact.
+    df_super = deduplicate_columns(df_super.copy(deep=False))
+    df_super_temp = df_super
     matched_columns = []
-    df_sub = deduplicate_columns(df_sub)
-    df_super_temp = deduplicate_columns(df_super_temp)
+    df_sub = deduplicate_columns(df_sub.copy(deep=False))
     for col_sub_name in df_sub.columns:
         col_match = False
         for col_super_name in df_super_temp.columns:
