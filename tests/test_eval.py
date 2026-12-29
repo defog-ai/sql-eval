@@ -126,6 +126,25 @@ def test_find_bracket_indices():
     assert find_bracket_indices("hello world") == (-1, -1)
 
 
+def test_minimal_queries_keep_nested_expressions_intact():
+    query = "SELECT {COALESCE(a, b),ROUND(c, 2)} FROM t GROUP BY {}"
+    assert get_all_minimal_queries(query) == [
+        "SELECT COALESCE(a, b) FROM t GROUP BY COALESCE(a, b)",
+        "SELECT ROUND(c, 2) FROM t GROUP BY ROUND(c, 2)",
+        "SELECT COALESCE(a, b), ROUND(c, 2) FROM t GROUP BY COALESCE(a, b), ROUND(c, 2)",
+    ]
+
+
+def test_minimal_queries_ignore_delimiters_in_literals():
+    query = "SELECT '{a,b};' AS tag, {x,'a,b'} FROM t; SELECT 1;"
+    assert get_all_minimal_queries(query) == [
+        "SELECT '{a,b};' AS tag, x FROM t",
+        "SELECT '{a,b};' AS tag, 'a,b' FROM t",
+        "SELECT '{a,b};' AS tag, x, 'a,b' FROM t",
+        "SELECT 1",
+    ]
+
+
 def test_get_all_minimal_queries():
     query1 = "SELECT * FROM persons WHERE persons.age > 25"
     assert get_all_minimal_queries(query1) == [query1]

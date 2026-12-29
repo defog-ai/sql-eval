@@ -6,6 +6,7 @@ from func_timeout import func_timeout
 import pandas as pd
 from pandas.testing import assert_frame_equal, assert_series_equal
 from sqlalchemy import create_engine, text
+from sqlglot.tokens import Tokenizer, TokenType
 from utils.creds import db_creds_all
 import time
 import collections
@@ -120,13 +121,35 @@ def escape_percent(match):
     return escaped_group
 
 
-# find start and end index of { } in a string. return (start, end) if found, else return (-1, -1)
+def _split_sql(sql: str, delimiter: TokenType) -> "list[str]":
+    """Split at top-level separators, retaining the original SQL spelling."""
+    parts = []
+    start = depth = 0
+    opening = (TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.L_BRACE)
+    closing = (TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.R_BRACE)
+    for token in Tokenizer().tokenize(sql):
+        if token.token_type in opening:
+            depth += 1
+        elif token.token_type in closing:
+            depth -= 1
+        elif token.token_type == delimiter and depth == 0:
+            parts.append(sql[start : token.start])
+            start = token.end + 1
+    parts.append(sql[start:])
+    return parts
+
+
 def find_bracket_indices(s: str, start_index: int = 0) -> "tuple[int, int]":
-    start = s.find("{", start_index)
-    end = s.find("}", start + 1)
-    if start == -1 or end == -1:
-        return (-1, -1)
-    return (start, end)
+    """Find the first template group outside strings and comments."""
+    start = -1
+    for token in Tokenizer().tokenize(s):
+        if token.start < start_index:
+            continue
+        if token.token_type == TokenType.L_BRACE and start == -1:
+            start = token.start
+        elif token.token_type == TokenType.R_BRACE and start != -1:
+            return start, token.end
+    return -1, -1
 
 
 # extrapolate all possible queries from a query with { } in it
@@ -145,7 +168,7 @@ def get_all_minimal_queries(query: str) -> "list[str]":
         SELECT user.id, user.name FROM user;
     ```
     """
-    queries = query.split(";")
+    queries = _split_sql(query, TokenType.SEMICOLON)
     result_queries = []
     for query in queries:
         query = query.strip()
@@ -157,7 +180,7 @@ def get_all_minimal_queries(query: str) -> "list[str]":
             continue
         else:
             # get all possible column subsets
-            column_options = query[start + 1 : end].split(",")
+            column_options = _split_sql(query[start + 1 : end], TokenType.COMMA)
             column_combinations = list(
                 itertools.chain.from_iterable(
                     itertools.combinations(column_options, r)
